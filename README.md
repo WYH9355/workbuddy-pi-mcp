@@ -167,6 +167,10 @@ powershell -ExecutionPolicy Bypass -File .\bench\measure.ps1 -FetchSession <sess
 记录每轮：WorkBuddy `steps / input / uncached / output`，B 组再加 Pi 侧 `steps / total`。
 经验法则：WorkBuddy 每个 tool step 都要重发整段上下文（缓存命中折价但量仍在），所以**多步重活交 Pi 省主控 token；一条命令能答的轻活直接做更省**。
 
+## 实时查看 Pi 执行流
+
+`node scripts/watch.mjs [--port 8899] [--session <id|latest>] [--no-open]` —— 只读 tail `~/.pi/agent/sessions/**/*.jsonl`，浏览器实时看 thinking / assistant / 工具调用与结果；详 [`docs/watch.md`](docs/watch.md)。
+
 ## 安全提醒
 
 - `-p` 非交互模式下 Pi 调 `bash / edit / write` **不弹审批**，会直接执行和落盘。别把 `cwd` 指向含 `.env`、凭据或未备份数据的目录；Pi 有 `--tools` 白名单，可在 `server.js` 里按需收紧。
