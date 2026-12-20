@@ -27,6 +27,7 @@ server.js  ──spawn──▶  pi -p --no-session --provider codebuddy --model
 | `maxChars` | | `>0` 时截断 Pi 最终文本到前 `maxChars` 个字符并附 `…[truncated, original N chars]`；`[session id: ...]` 行不截断；默认 `0` 不限 |
 | `watch` | | 默认 `true`：每次 `pi_run` 启动 Pi 前探测 `127.0.0.1:8899`，没开就拉起实时看板 `scripts/watch.mjs`；`watch: false` 或 `PI_WATCH=0` 不拉起。不影响返回值 |
 | `trace` | | `off`（默认，输出与旧版一致）或 `summary`：解析 Pi `--mode json` 事件流，在文本末尾追加紧凑步骤列表 `\n\n--- 执行步骤 (N) ---\n1. bash: <命令> → <结果>`（工具名 + 关键参数 + 结果摘要，各截 80 字符；总长封顶 1200 字符，超出尾注 `…(+N 步省略)`）；步骤对象同时放进 `structuredContent.trace` |
+| `usage` | | 默认 `false`（不改输出）；`true` 时文本末尾追加两行 `\n\n--- 用量 ---\nsteps=N input=X (cacheRead=Y) output=Z total=T`；数字始终在 `structuredContent.usage`（`{steps, input, cacheRead, output, total}`） |
 
 返回值：`content[0].text` 为 Pi 的最终文本 + 末尾 `[session id: ...]`（退出码非 0 时 `isError: true`，文本里带 `EXIT n` 和 stderr）；同时 `structuredContent.sessionId` 给出会话 ID。开启 `trace: "summary"` 后文本末尾多一段步骤表，`structuredContent.trace` 为 `[{i, tool, arg, result, isError}]` 数组（出错/空输出时 trace 仍保留）。
 
@@ -187,6 +188,20 @@ powershell -ExecutionPolicy Bypass -File .\bench\measure.ps1 -FetchSession <sess
 
 记录每轮：WorkBuddy `steps / input / uncached / output`，B 组再加 Pi 侧 `steps / total`。
 经验法则：WorkBuddy 每个 tool step 都要重发整段上下文（缓存命中折价但量仍在），所以**多步重活交 Pi 省主控 token；一条命令能答的轻活直接做更省**。
+
+## 查看本次 pi_run 的用量 / 积分
+
+每次 `pi_run` 在 Pi 事件流返回了 usage 时，`structuredContent.usage` 给出本次调用的 token 汇总 `{steps, input, cacheRead, output, total}`（steps = 带 usage 的 assistant 消息条数，total 为各步 `totalTokens` 之和，cacheRead 已含在其中、按平台缓存折扣计费）；无 usage 时该字段省略。
+传 `usage: true` 时文本末尾会多出两行（便于截图/日志定位，默认关闭）：
+
+```text
+--- 用量 ---
+steps=2 input=355 output=70 (cacheRead=2304) total=5033
+```
+
+事后审计同会话明细：`powershell -ExecutionPolicy Bypass -File bench/measure.ps1 -FetchSession <session-id>`（session id 取自返回的 `[session id: ...]` 或 `structuredContent.sessionId`）。
+
+**口径**：返回的是 **token 用量**（含 cacheRead 折扣），不等于官网显示的积分——积分按平台计费规则折算、以控制台账单为准；查账号积分余额/领取可用 `WYH9355/codebuddy-usage` VS Code 扩展或控制台。
 
 ## 实时查看 Pi 执行流
 

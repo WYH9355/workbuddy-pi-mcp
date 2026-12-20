@@ -154,6 +154,13 @@ const TOOL = {
           '"--- 执行步骤 (N) ---" (tool + key arg + result digest, capped at 1200 chars, tail "…(+N 步省略)"); ' +
           'the step objects are also returned in structuredContent.trace: [{i, tool, arg, result, isError}]. Kept on error/empty output.',
       },
+      usage: {
+        type: 'boolean',
+        description:
+          'Default false (no change in output). If true, append two lines to the text: "--- 用量 ---" and ' +
+          '"steps=N input=X (cacheRead=Y) output=Z total=T" (token usage summed over the assistant steps of this call). ' +
+          'The same numbers are always available in structuredContent.usage when the Pi event stream reported usage.',
+      },
     },
     required: ['prompt'],
   },
@@ -262,9 +269,24 @@ function buildTrace(jsonl) {
   return { steps: clean, section };
 }
 
+const num = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
+
+function accumulateUsage(acc, u) {
+  if (!u || typeof u !== 'object') return false;
+  const input = num(u.input), output = num(u.output), cacheRead = num(u.cacheRead);
+  const total = num(u.totalTokens) || input + output + cacheRead + num(u.cacheWrite) + num(u.reasoning);
+  acc.steps += 1;
+  acc.input += input;
+  acc.cacheRead += cacheRead;
+  acc.output += output;
+  acc.total += total;
+  return true;
+}
+
 function extractResult(jsonl) {
   let sessionId = '';
   let lastText = '';
+  const acc = { steps: 0, input: 0, cacheRead: 0, output: 0, total: 0 };
   for (const line of jsonl.split('\n')) {
     const s = line.trim();
     if (!s) continue;
@@ -275,9 +297,11 @@ function extractResult(jsonl) {
       const content = ev.message.content || [];
       const t = content.filter((c) => c && c.type === 'text' && typeof c.text === 'string').map((c) => c.text).join('');
       if (t) lastText = t;
+      accumulateUsage(acc, ev.message.usage);
     }
   }
-  return { sessionId, text: lastText };
+  const usage = acc.steps > 0 ? acc : null;
+  return { sessionId, text: lastText, usage };
 }
 
 function runPi(args) {
@@ -317,6 +341,8 @@ function runPi(args) {
     let out = '', err = '', done = false;
     const traceMode = args.trace === 'summary';
     const finish = (text, isError, sessionId) => {
+      const res = extractResult(out);
+      const usage = res.usage;
       if (done) return;
       done = true;
       clearTimeout(timer);
@@ -335,7 +361,10 @@ function runPi(args) {
         traceSteps = t.steps;
         if (t.section) body += (body ? '\n\n' : '') + t.section;
       }
-      resolve({ text: body, sessionId: sessionId || '', isError, trace: traceSteps });
+      if (args.usage === true && usage) {
+        body += `\n\n--- 用量 ---\nsteps=${usage.steps} input=${usage.input} (cacheRead=${usage.cacheRead}) output=${usage.output} total=${usage.total}`;
+      }
+      resolve({ text: body, sessionId: sessionId || '', isError, trace: traceSteps, usage });
     };
     const timer = setTimeout(() => {
       try { child.kill(); } catch (_) {}
@@ -363,7 +392,7 @@ async function handle(msg) {
     return reply({
       protocolVersion: (params && params.protocolVersion) || '2024-11-05',
       capabilities: { tools: {} },
-      serverInfo: { name: 'pi-mcp', version: '0.6.1' },
+      serverInfo: { name: 'pi-mcp', version: '0.6.2' },
     });
   }
   if (method === 'ping') return reply({});
@@ -374,10 +403,11 @@ async function handle(msg) {
     if (!a.prompt) return fail(-32602, 'prompt is required');
     const r = await runPi(a);
     const result = { content: [{ type: 'text', text: r.text }], isError: !!r.isError };
-    if (r.sessionId || r.trace) {
+    if (r.sessionId || r.trace || r.usage) {
       result.structuredContent = {};
       if (r.sessionId) result.structuredContent.sessionId = r.sessionId;
       if (Array.isArray(r.trace)) result.structuredContent.trace = r.trace;
+      if (r.usage) result.structuredContent.usage = r.usage;
     }
     return reply(result);
   }
