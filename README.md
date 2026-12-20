@@ -125,6 +125,24 @@ $in | node .\server.js
 5. **PowerShell 执行策略**可能拦 `npm.ps1`：脚本统一用 `npm.cmd` / `pi.cmd`。
 6. **网关非仓库目录**：Pi 在 `git status` 失败时会按模板硬填“已暂存：0/未知”，别当真，以“不是 git 仓库”为准。
 
+## Token 对比测试（WorkBuddy 直接干 vs 走 Pi）
+
+`bench/measure.ps1` 从 WorkBuddy 会话日志的 `SseMonitor` usage 行按轮次汇总，并可读取指定 Pi session 的用量：
+
+```powershell
+# 最近 10 轮 WorkBuddy 用量（input 含 cached；uncached = input - cached_read）
+powershell -ExecutionPolicy Bypass -File .\bench\measure.ps1 -Last 10
+# 同时打印某个 Pi 会话的内部用量（session id 取自 pi_run 返回的 [session id: ...]）
+powershell -ExecutionPolicy Bypass -File .\bench\measure.ps1 -FetchSession <session-id>
+```
+
+对照实验做法：在**新对话**里分别发两条消息
+- A：`直接做：<任务>`（主控自己读文件/跑命令）
+- B：`让 Pi 做：<任务>`（只走一次 `pi_run`）
+
+记录每轮：WorkBuddy `steps / input / uncached / output`，B 组再加 Pi 侧 `steps / total`。
+经验法则：WorkBuddy 每个 tool step 都要重发整段上下文（缓存命中折价但量仍在），所以**多步重活交 Pi 省主控 token；一条命令能答的轻活直接做更省**。
+
 ## 安全提醒
 
 - `-p` 非交互模式下 Pi 调 `bash / edit / write` **不弹审批**，会直接执行和落盘。别把 `cwd` 指向含 `.env`、凭据或未备份数据的目录；Pi 有 `--tools` 白名单，可在 `server.js` 里按需收紧。
