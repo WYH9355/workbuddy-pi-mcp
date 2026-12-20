@@ -22,8 +22,11 @@ server.js  ──spawn──▶  pi -p --no-session --provider codebuddy --model
 | `cwd` | | 工作目录（绝对路径），默认 MCP 进程 cwd |
 | `model` | | 覆盖模型 / 模式，如 `auto`、`glm-5`（取决于账号可用模型） |
 | `timeoutSec` | | 超时秒数，默认 300，范围 10–1800 |
+| `session` | | 会话控制：`new`（默认，持久化）、`continue`（续该 cwd 最近一条）、`<session-id>`（续指定会话）、`ephemeral`（不落盘） |
 
-返回值：`content[0].text` 为 Pi 的最终文本（退出码非 0 时 `isError: true`，文本里带 `EXIT n` 和 stderr）。
+返回值：`content[0].text` 为 Pi 的最终文本 + 末尾 `[session id: ...]`（退出码非 0 时 `isError: true`，文本里带 `EXIT n` 和 stderr）；同时 `structuredContent.sessionId` 给出会话 ID。
+
+会话默认持久化在 `~/.pi/agent/sessions/`（与 Pi CLI、Pi Agent Desktop 共用）：同一 `cwd` 下 `session: "continue"` 或带上一次返回的 session id 即可多轮续聊；换 id 即切会话；`--continue` 语义同 Pi CLI。
 
 ## 前置
 

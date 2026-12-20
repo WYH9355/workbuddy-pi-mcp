@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // workbuddy-pi-mcp — expose the Pi coding agent as a stdio MCP tool for WorkBuddy / any MCP client.
 // Protocol: JSON-RPC 2.0 over stdio (newline-delimited). Tool: pi_run.
+// Sessions: persistent by default (stored under ~/.pi/agent/sessions, shared with Pi CLI / Desktop).
+//   session: "new" (default) | "continue" | "<session-id>" | "ephemeral"
 'use strict';
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
@@ -71,13 +73,20 @@ const TOOL = {
   name: 'pi_run',
   description:
     'Run the Pi coding agent non-interactively (-p) on a task inside a working directory and return its final text output. ' +
-    'Pi uses its own minimal system prompt, tool loop (read / bash / edit / write) and model provider.',
+    'Pi uses its own minimal system prompt, tool loop (read / bash / edit / write) and model provider. ' +
+    'Sessions are persistent and shared with Pi CLI/Desktop (~/.pi/agent/sessions): default starts a new one; ' +
+    'pass session="continue" to continue the latest session of that cwd, or session="<session-id>" to resume a specific one. ' +
+    'The reply ends with a "[session id: ...]" line.',
   inputSchema: {
     type: 'object',
     properties: {
       prompt: { type: 'string', description: 'Task for the Pi agent' },
       cwd: { type: 'string', description: 'Working directory (absolute path). Defaults to the MCP server process cwd.' },
       model: { type: 'string', description: 'Override model / model pattern (default: env PI_MODEL or "auto")' },
+      session: {
+        type: 'string',
+        description: '"new" (default, persisted), "continue" (latest session in cwd), "<session-id>" to resume, or "ephemeral" (do not save).',
+      },
       timeoutSec: { type: 'number', description: 'Timeout in seconds. Default 300, max 1800.' },
     },
     required: ['prompt'],
@@ -86,14 +95,38 @@ const TOOL = {
 
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 
+function extractResult(jsonl) {
+  let sessionId = '';
+  let lastText = '';
+  for (const line of jsonl.split('\n')) {
+    const s = line.trim();
+    if (!s) continue;
+    let ev;
+    try { ev = JSON.parse(s); } catch (_) { continue; }
+    if (ev.type === 'session' && ev.id) sessionId = ev.id;
+    if (ev.type === 'message_end' && ev.message && ev.message.role === 'assistant') {
+      const content = ev.message.content || [];
+      const t = content.filter((c) => c && c.type === 'text' && typeof c.text === 'string').map((c) => c.text).join('');
+      if (t) lastText = t;
+    }
+  }
+  return { sessionId, text: lastText };
+}
+
 function runPi(args) {
   return new Promise((resolve) => {
     const timeoutSec = Math.min(Math.max(Number(args.timeoutSec) || 300, 10), 1800);
     const cwd = args.cwd || process.cwd();
+    const session = (args.session || 'new').trim();
+    const sessionArgs = [];
+    if (session === 'ephemeral') sessionArgs.push('--no-session');
+    else if (session === 'continue') sessionArgs.push('--continue');
+    else if (session && session !== 'new') sessionArgs.push('--session', session);
     const piArgs = [
-      '-p', '--no-session',
+      '-p', '--mode', 'json',
       '--provider', process.env.PI_PROVIDER || DEFAULT_PROVIDER,
       '--model', String(args.model || process.env.PI_MODEL || DEFAULT_MODEL),
+      ...sessionArgs,
       String(args.prompt),
     ];
     const baseEnv = { ...process.env };
@@ -107,25 +140,29 @@ function runPi(args) {
         child = spawn(process.platform === 'win32' ? 'pi.cmd' : 'pi', piArgs, { cwd, env: baseEnv, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' });
       }
     } catch (e) {
-      return resolve({ text: 'SPAWN ERROR: ' + e.message, isError: true });
+      return resolve({ text: 'SPAWN ERROR: ' + e.message, sessionId: '', isError: true });
     }
     let out = '', err = '', done = false;
-    const finish = (text, isError) => {
+    const finish = (text, isError, sessionId) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve({ text, isError });
+      const body = sessionId && text ? `${text}\n\n[session id: ${sessionId}]` : text;
+      resolve({ text: body, sessionId: sessionId || '', isError });
     };
     const timer = setTimeout(() => {
       try { child.kill(); } catch (_) {}
-      finish('TIMEOUT after ' + timeoutSec + 's\n' + (out + '\n' + err).slice(-4000), true);
+      const r = extractResult(out);
+      finish('TIMEOUT after ' + timeoutSec + 's\n' + (r.text || (out + '\n' + err)).slice(-4000), true, r.sessionId);
     }, timeoutSec * 1000);
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });
-    child.on('error', (e) => finish('SPAWN ERROR: ' + e.message + (PI_CLI ? '' : ' (pi CLI not found; run `npm i -g @earendil-works/pi-coding-agent`)'), true));
+    child.on('error', (e) => finish('SPAWN ERROR: ' + e.message + (PI_CLI ? '' : ' (pi CLI not found; run `npm i -g @earendil-works/pi-coding-agent`)'), true, ''));
     child.on('close', (code) => {
-      if (code === 0) return finish(out.trim() || '(empty output)', false);
-      finish(('EXIT ' + code + '\n' + (err || out)).slice(-8000), true);
+      const r = extractResult(out);
+      if (code === 0) return finish(r.text || '(empty output)', false, r.sessionId);
+      const tail = (err || out).slice(-8000);
+      finish('EXIT ' + code + '\n' + (r.text ? r.text + '\n' : '') + tail, true, r.sessionId);
     });
   });
 }
@@ -139,7 +176,7 @@ async function handle(msg) {
     return reply({
       protocolVersion: (params && params.protocolVersion) || '2024-11-05',
       capabilities: { tools: {} },
-      serverInfo: { name: 'pi-mcp', version: '0.2.0' },
+      serverInfo: { name: 'pi-mcp', version: '0.3.0' },
     });
   }
   if (method === 'ping') return reply({});
@@ -149,7 +186,9 @@ async function handle(msg) {
     if (!params || params.name !== TOOL.name) return fail(-32602, 'unknown tool: ' + (params && params.name));
     if (!a.prompt) return fail(-32602, 'prompt is required');
     const r = await runPi(a);
-    return reply({ content: [{ type: 'text', text: r.text }], isError: !!r.isError });
+    const result = { content: [{ type: 'text', text: r.text }], isError: !!r.isError };
+    if (r.sessionId) result.structuredContent = { sessionId: r.sessionId };
+    return reply(result);
   }
   if (id !== undefined && id !== null) return fail(-32601, 'method not found: ' + method);
 }
