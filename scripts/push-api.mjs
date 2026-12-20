@@ -100,15 +100,42 @@ if (remoteSha) {
 
 // 2) commits to replay (oldest -> newest)
 const range = remoteSha ? `${remoteSha}..${localHead}` : localHead;
-const rawLog = git(['log', '--reverse', '--format=%H%x00%T%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%B%x1e', range], { encoding: 'utf8' });
-const commits = rawLog
-  .split('\x1e')
-  .map((s) => s.replace(/^\n+/, ''))
-  .filter((s) => s.trim().length > 0)
-  .map((rec) => {
-    const [sha, tree, parents, an, ae, ad, cn, ce, cd, ...rest] = rec.split('\x00');
-    return { sha, tree, parents: parents ? parents.split(' ').filter(Boolean) : [], author: { name: an, email: ae, date: ad }, committer: { name: cn, email: ce, date: cd }, message: rest.join('\x00').replace(/\n$/, '') };
-  });
+const shas = gitText(['rev-list', '--reverse', range]).split('\n').filter(Boolean);
+
+function parseCommit(sha) {
+  // Parse raw commit object so message (including trailing newline) and dates are preserved byte-exact.
+  const raw = git(['cat-file', 'commit', sha]).toString('utf8');
+  const sep = raw.indexOf('\n\n');
+  const header = raw.slice(0, sep);
+  const message = raw.slice(sep + 2);
+  const h = {};
+  let key = null;
+  for (const line of header.split('\n')) {
+    if (line.startsWith(' ')) { if (key === 'gpgsig') continue; continue; } // continuation (e.g. gpgsig)
+    const sp = line.indexOf(' ');
+    key = line.slice(0, sp);
+    const val = line.slice(sp + 1);
+    if (key === 'tree' || key === 'parent' || key === 'author' || key === 'committer') {
+      if (key === 'parent') (h.parents ||= []).push(val);
+      else h[key] = val;
+    } else key = null;
+  }
+  function ident(s) {
+    const m = /^(.*) <(.*)> (\d+ [+-]\d{4})$/.exec(s);
+    if (!m) throw new Error(`cannot parse ident: ${s}`);
+    return { name: m[1], email: m[2], date: m[3] };
+  }
+  return {
+    sha,
+    tree: h.tree,
+    parents: h.parents || [],
+    author: ident(h.author),
+    committer: ident(h.committer),
+    message,
+  };
+}
+
+const commits = shas.map(parseCommit);
 
 console.log(`replaying ${commits.length} commit(s): ${remoteSha || '(empty)'}..${localHead}`);
 
