@@ -25,8 +25,9 @@ server.js  ──spawn──▶  pi -p --no-session --provider codebuddy --model
 | `session` | | 会话控制：`new`（默认，持久化）、`continue`（续该 cwd 最近一条）、`<session-id>`（续指定会话）、`ephemeral`（不落盘） |
 | `brief` | | `true` 时在发给 Pi 的 prompt 末尾追加一行中文约束（结论先行、纯文本、无 Markdown 标题/表格/列表、不超过 120 字），不改写原 prompt 其它内容；默认 `false` |
 | `maxChars` | | `>0` 时截断 Pi 最终文本到前 `maxChars` 个字符并附 `…[truncated, original N chars]`；`[session id: ...]` 行不截断；默认 `0` 不限 |
+| `trace` | | `off`（默认，输出与旧版一致）或 `summary`：解析 Pi `--mode json` 事件流，在文本末尾追加紧凑步骤列表 `\n\n--- 执行步骤 (N) ---\n1. bash: <命令> → <结果>`（工具名 + 关键参数 + 结果摘要，各截 80 字符；总长封顶 1200 字符，超出尾注 `…(+N 步省略)`）；步骤对象同时放进 `structuredContent.trace` |
 
-返回值：`content[0].text` 为 Pi 的最终文本 + 末尾 `[session id: ...]`（退出码非 0 时 `isError: true`，文本里带 `EXIT n` 和 stderr）；同时 `structuredContent.sessionId` 给出会话 ID。
+返回值：`content[0].text` 为 Pi 的最终文本 + 末尾 `[session id: ...]`（退出码非 0 时 `isError: true`，文本里带 `EXIT n` 和 stderr）；同时 `structuredContent.sessionId` 给出会话 ID。开启 `trace: "summary"` 后文本末尾多一段步骤表，`structuredContent.trace` 为 `[{i, tool, arg, result, isError}]` 数组（出错/空输出时 trace 仍保留）。
 
 会话默认持久化在 `~/.pi/agent/sessions/`（与 Pi CLI、Pi Agent Desktop 共用）：同一 `cwd` 下 `session: "continue"` 或带上一次返回的 session id 即可多轮续聊；换 id 即切会话；`--continue` 语义同 Pi CLI。
 
@@ -110,6 +111,25 @@ $in | node .\server.js
 ```
 
 客户端里：发“用 pi_run 跑 git status”之类即可。
+
+打开 trace 后的示例输出（`arguments: {"prompt":"...","trace":"summary","timeoutSec":90}`）：
+
+```text
+仓库里没有 `package.json`，所以没有 npm scripts。
+
+[session id: 01a291b1-7f81-75a0-99bb-40ed580d1d4e]
+
+--- 执行步骤 (2) ---
+1. read: package.json (ERROR: ENOENT: no such file or directory, access 'C:\Users\wyh\tools\pi-mcp\pac…
+2. bash: ls -la; find . -maxdepth 3 -name package.json -not -path "*/node_modules/*" 2>/… → total 54
+```
+
+同时 `structuredContent.trace` 为：
+
+```json
+[{"i":1,"tool":"read","arg":"package.json","result":"ERROR: ENOENT: no such file or directory, access 'C:\\Users\\wyh\\tools\\pi-mcp\\pac…","isError":true},
+ {"i":2,"tool":"bash","arg":"ls -la; find . -maxdepth 3 -name package.json -not -path \"*/node_modules/*\" 2>/…","result":"total 54","isError":false}]
+```
 
 ## 环境变量
 

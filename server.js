@@ -96,12 +96,121 @@ const TOOL = {
         type: 'number',
         description: 'If > 0, truncate Pi final text to the first maxChars characters and append "\\n…[truncated, original N chars]". The [session id: ...] line is never truncated.',
       },
+      trace: {
+        type: 'string',
+        enum: ['off', 'summary'],
+        description:
+          '"off" (default, no change in output) or "summary": parse the Pi JSON event stream and append a compact numbered step list ' +
+          '"--- 执行步骤 (N) ---" (tool + key arg + result digest, capped at 1200 chars, tail "…(+N 步省略)"); ' +
+          'the step objects are also returned in structuredContent.trace: [{i, tool, arg, result, isError}]. Kept on error/empty output.',
+      },
     },
     required: ['prompt'],
   },
 };
 
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+
+const TRACE_MAX_CHARS = 1200;
+const cut = (s, n) => { const a = Array.from(String(s == null ? '' : s)); return a.length > n ? a.slice(0, n - 1).join('') + '…' : a.join(''); };
+const oneLine = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+
+const textOf = (o) => {
+  if (!o) return '';
+  if (typeof o === 'string') return o;
+  const content = o.content !== undefined ? o.content : o;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content.filter((c) => c && c.type === 'text' && typeof c.text === 'string').map((c) => c.text).join('');
+  }
+  return '';
+};
+
+function traceArg(tool, args) {
+  if (args && typeof args === 'object') {
+    const k = ['command', 'path', 'file_path', 'pattern', 'prompt'];
+    for (const key of k) if (typeof args[key] === 'string' && args[key]) return cut(tool === 'bash' ? oneLine(args[key]) : args[key], 80);
+    return cut(oneLine(JSON.stringify(args)), 80);
+  }
+  return cut(oneLine(args || ''), 80);
+}
+
+function traceResult(tool, result, isError) {
+  const text = textOf(result);
+  const firstLine = cut((text.split(/\r?\n/).find((l) => l.trim()) || '').trim(), 80);
+  if (isError) return cut('ERROR: ' + (firstLine || 'failed'), 80);
+  if (tool === 'read') {
+    const n = text ? text.replace(/\n$/, '').split('\n').length : 0;
+    return n ? `${n} 行` : '';
+  }
+  if (tool === 'write' || tool === 'edit') return '';
+  return firstLine;
+}
+
+function buildTrace(jsonl) {
+  const steps = [];
+  const byId = new Map();
+  const findOrAdd = (toolCallId, tool, args) => {
+    let st = toolCallId ? byId.get(toolCallId) : null;
+    if (!st) {
+      st = { i: steps.length + 1, tool: tool || '?', arg: traceArg(tool, args), result: '', isError: false, _done: false };
+      steps.push(st);
+      if (toolCallId) byId.set(toolCallId, st);
+    }
+    return st;
+  };
+  for (const line of jsonl.split('\n')) {
+    const s = line.trim();
+    if (!s) continue;
+    let ev;
+    try { ev = JSON.parse(s); } catch (_) { continue; }
+    if (ev.type === 'tool_execution_start') {
+      findOrAdd(ev.toolCallId, ev.toolName, ev.args);
+    } else if (ev.type === 'tool_execution_end') {
+      const st = findOrAdd(ev.toolCallId, ev.toolName, null);
+      st.isError = !!ev.isError;
+      st.result = traceResult(ev.toolName || st.tool, ev.result, st.isError);
+      st._done = true;
+    } else if (ev.type === 'message_end' && ev.message) {
+      const m = ev.message;
+      if (m.role === 'assistant' && Array.isArray(m.content)) {
+        for (const c of m.content) {
+          if (c && c.type === 'toolCall' && !byId.has(c.id)) {
+            const st = findOrAdd(c.id, c.name, c.arguments);
+            st._fallback = true;
+          }
+        }
+      } else if (m.role === 'toolResult' && m.toolCallId) {
+        const st = byId.get(m.toolCallId);
+        if (st && !st._done) {
+          st.isError = !!m.isError;
+          st.result = traceResult(st.tool, m.content, st.isError);
+          st._done = true;
+        }
+      }
+    }
+  }
+  const clean = steps.map(({ i, tool, arg, result, isError }) => ({ i, tool, arg, result, isError }));
+  const render = (st) => {
+    let line = `${st.i}. ${st.tool}: ${st.arg}`;
+    if (st.result) {
+      line += (st.tool === 'bash' ? ' → ' : st.tool === 'read' ? ' (' : ' → ') + st.result + (st.tool === 'read' && !st.isError ? ')' : '');
+    }
+    return line;
+  };
+  let lines = clean.map(render);
+  let section = '';
+  const header = `--- 执行步骤 (${clean.length}) ---`;
+  while (lines.length > 0) {
+    const omitted = clean.length - lines.length;
+    const tail = omitted > 0 ? `\n…(+${omitted} 步省略)` : '';
+    section = `${header}\n${lines.join('\n')}${tail}`;
+    if (Array.from(section).length <= TRACE_MAX_CHARS || lines.length === 0) break;
+    lines = lines.slice(0, -1);
+  }
+  if (clean.length === 0) section = '';
+  return { steps: clean, section };
+}
 
 function extractResult(jsonl) {
   let sessionId = '';
@@ -155,6 +264,7 @@ function runPi(args) {
       return resolve({ text: 'SPAWN ERROR: ' + e.message, sessionId: '', isError: true });
     }
     let out = '', err = '', done = false;
+    const traceMode = args.trace === 'summary';
     const finish = (text, isError, sessionId) => {
       if (done) return;
       done = true;
@@ -167,8 +277,14 @@ function runPi(args) {
           shown = chars.slice(0, maxChars).join('') + `\n…[truncated, original ${chars.length} chars]`;
         }
       }
-      const body = sessionId && shown ? `${shown}\n\n[session id: ${sessionId}]` : shown;
-      resolve({ text: body, sessionId: sessionId || '', isError });
+      let body = sessionId && shown ? `${shown}\n\n[session id: ${sessionId}]` : shown;
+      let traceSteps = null;
+      if (traceMode) {
+        const t = buildTrace(out);
+        traceSteps = t.steps;
+        if (t.section) body += (body ? '\n\n' : '') + t.section;
+      }
+      resolve({ text: body, sessionId: sessionId || '', isError, trace: traceSteps });
     };
     const timer = setTimeout(() => {
       try { child.kill(); } catch (_) {}
@@ -196,7 +312,7 @@ async function handle(msg) {
     return reply({
       protocolVersion: (params && params.protocolVersion) || '2024-11-05',
       capabilities: { tools: {} },
-      serverInfo: { name: 'pi-mcp', version: '0.4.0' },
+      serverInfo: { name: 'pi-mcp', version: '0.5.0' },
     });
   }
   if (method === 'ping') return reply({});
@@ -207,7 +323,11 @@ async function handle(msg) {
     if (!a.prompt) return fail(-32602, 'prompt is required');
     const r = await runPi(a);
     const result = { content: [{ type: 'text', text: r.text }], isError: !!r.isError };
-    if (r.sessionId) result.structuredContent = { sessionId: r.sessionId };
+    if (r.sessionId || r.trace) {
+      result.structuredContent = {};
+      if (r.sessionId) result.structuredContent.sessionId = r.sessionId;
+      if (Array.isArray(r.trace)) result.structuredContent.trace = r.trace;
+    }
     return reply(result);
   }
   if (id !== undefined && id !== null) return fail(-32601, 'method not found: ' + method);
