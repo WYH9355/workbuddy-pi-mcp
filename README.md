@@ -96,6 +96,24 @@ pi --list-models                       # 应看到 codebuddy/auto
 
 可选：把本仓库的 `pi/AGENTS.md` 复制到 `~/.pi/agent/AGENTS.md`，作为全局的省 token / 验证纪律；并在 `~/.pi/agent/settings.json` 的 `skills` 数组里加上 caveman skill 路径（写法参考 `pi/settings.example.json`，路径换成你自己机器上的实际位置）。
 
+## 可选：Pi Agent Desktop
+
+> **第三方社区应用**，仓库 [`DLYZZT/pi-desktop`](https://github.com/DLYZZT/pi-desktop)，实测 v0.8.0（内置 Pi 1.10.0）。**不是** Pi 官方文档的一部分——官方只有 CLI/TUI。
+
+图形界面跑 Pi：流式输出 + 思考过程、会话列表/切换；与 CLI、`pi_run` 共用 `~/.pi/agent`（模型/provider、skills、AGENTS.md、sessions）。
+
+**Windows 安装**
+
+1. 从 GitHub Releases 下载 `Pi-Agent-Desktop-Unsigned-Beta-Setup-0.8.0.exe`（直链下载可能被重置，可用镜像）。
+2. 用同版本 `latest.yml` 里的 sha512 校验。
+3. 静默安装 `…Setup-0.8.0.exe /S`；默认装到 `%LOCALAPPDATA%\Programs\Pi Agent Desktop\`。
+
+**踩坑**
+
+1. 系统/父进程带 `ELECTRON_RUN_AS_NODE=1` 时应用秒退 → 清除该环境变量再启动。
+2. 启动时 shell 必须带 `CODEBUDDY_API_KEY`，否则模型请求 401；用户 env 已有则重开终端/资源管理器再启动。
+3. 想让模型列表出现 `codebuddy/deepseek-v4.1-flash`，需共享同一份 `~/.pi/agent/settings.json` / 缓存。
+
 ## 验证
 
 ```powershell
