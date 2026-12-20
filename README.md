@@ -25,6 +25,7 @@ server.js  ──spawn──▶  pi -p --no-session --provider codebuddy --model
 | `session` | | 会话控制：`new`（默认，持久化）、`continue`（续该 cwd 最近一条）、`<session-id>`（续指定会话）、`ephemeral`（不落盘） |
 | `brief` | | `true` 时在发给 Pi 的 prompt 末尾追加一行中文约束（结论先行、纯文本、无 Markdown 标题/表格/列表、不超过 120 字），不改写原 prompt 其它内容；默认 `false` |
 | `maxChars` | | `>0` 时截断 Pi 最终文本到前 `maxChars` 个字符并附 `…[truncated, original N chars]`；`[session id: ...]` 行不截断；默认 `0` 不限 |
+| `watch` | | 默认 `true`：每次 `pi_run` 启动 Pi 前探测 `127.0.0.1:8899`，没开就拉起实时看板 `scripts/watch.mjs`；`watch: false` 或 `PI_WATCH=0` 不拉起。不影响返回值 |
 | `trace` | | `off`（默认，输出与旧版一致）或 `summary`：解析 Pi `--mode json` 事件流，在文本末尾追加紧凑步骤列表 `\n\n--- 执行步骤 (N) ---\n1. bash: <命令> → <结果>`（工具名 + 关键参数 + 结果摘要，各截 80 字符；总长封顶 1200 字符，超出尾注 `…(+N 步省略)`）；步骤对象同时放进 `structuredContent.trace` |
 
 返回值：`content[0].text` 为 Pi 的最终文本 + 末尾 `[session id: ...]`（退出码非 0 时 `isError: true`，文本里带 `EXIT n` 和 stderr）；同时 `structuredContent.sessionId` 给出会话 ID。开启 `trace: "summary"` 后文本末尾多一段步骤表，`structuredContent.trace` 为 `[{i, tool, arg, result, isError}]` 数组（出错/空输出时 trace 仍保留）。
@@ -139,6 +140,8 @@ $in | node .\server.js
 | `PI_PROVIDER` | `codebuddy` | pi `--provider` |
 | `PI_MODEL` | `auto` | pi `--model` 默认值 |
 | `PI_CLI` | 自动探测 | Pi CLI 入口 JS 路径 |
+| `PI_WATCH` | `1` | `0` 时 `pi_run` 不自动拉起看板 |
+| `PI_WATCH_OPEN` | `1` | `0` 时拉起的看板带 `--no-open`，不自动开浏览器 |
 
 ## 踩坑记录（都是实测踩过的）
 
@@ -170,6 +173,8 @@ powershell -ExecutionPolicy Bypass -File .\bench\measure.ps1 -FetchSession <sess
 ## 实时查看 Pi 执行流
 
 `node scripts/watch.mjs [--port 8899] [--session <id|latest>] [--no-open]` —— 只读 tail `~/.pi/agent/sessions/**/*.jsonl`，浏览器实时看 thinking / assistant / 工具调用与结果；详 [`docs/watch.md`](docs/watch.md)。
+
+默认每次 `pi_run` 会自动确保看板在 `http://127.0.0.1:8899/` 跑起来（已开则不动，最多多花 300ms 探测）；不想自动拉起传 `watch: false` 或设 `PI_WATCH=0`。
 
 ## 安全提醒
 

@@ -5,6 +5,7 @@
 //   session: "new" (default) | "continue" | "<session-id>" | "ephemeral"
 'use strict';
 const { spawn, execFileSync } = require('child_process');
+const net = require('net');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -69,6 +70,50 @@ function resolveApiKey() {
 }
 const API_KEY = resolveApiKey();
 
+// ---------- auto watch board (scripts/watch.mjs on 127.0.0.1:8899) ----------
+const WATCH_PORT = 8899;
+const WATCH_SCRIPT = path.join(__dirname, 'scripts', 'watch.mjs');
+
+function probeWatch(port, timeoutMs) {
+  return new Promise((resolve) => {
+    let done = false;
+    const sock = net.connect({ host: '127.0.0.1', port });
+    const finish = (up) => {
+      if (done) return;
+      done = true;
+      clearTimeout(t);
+      try { sock.destroy(); } catch (_) {}
+      resolve(up);
+    };
+    const t = setTimeout(() => finish(false), timeoutMs);
+    sock.setTimeout(timeoutMs);
+    sock.once('connect', () => finish(true));
+    sock.on('error', () => finish(false));
+    sock.once('timeout', () => finish(false));
+  });
+}
+
+// Fire-and-forget: never blocks or fails the main pi_run path.
+async function ensureWatcher(args) {
+  try {
+    if (args && args.watch === false) return;
+    if (process.env.PI_WATCH === '0') return;
+    if (await probeWatch(WATCH_PORT, 300)) return; // already running
+    // Default: let watch.mjs open the browser; only PI_WATCH_OPEN=0 suppresses it.
+    const extra = process.env.PI_WATCH_OPEN === '0' ? ['--no-open'] : [];
+    const child = spawn(process.execPath, [WATCH_SCRIPT, '--port', String(WATCH_PORT), ...extra], {
+      cwd: path.dirname(__filename),
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false,
+    });
+    child.on('error', () => {});
+    child.unref();
+  } catch (_) {
+    /* ignore: watcher is best-effort */
+  }
+}
+
 const TOOL = {
   name: 'pi_run',
   description:
@@ -95,6 +140,11 @@ const TOOL = {
       maxChars: {
         type: 'number',
         description: 'If > 0, truncate Pi final text to the first maxChars characters and append "\\n…[truncated, original N chars]". The [session id: ...] line is never truncated.',
+      },
+      watch: {
+        type: 'boolean',
+        description:
+          'Auto-start the read-only live watch board (scripts/watch.mjs on http://127.0.0.1:8899/) when it is not already running. Default true; false disables it (env PI_WATCH=0 does the same). Never changes the return value.',
       },
       trace: {
         type: 'string',
@@ -252,6 +302,7 @@ function runPi(args) {
     ];
     const baseEnv = { ...process.env };
     if (API_KEY) baseEnv.CODEBUDDY_API_KEY = API_KEY;
+    ensureWatcher(args).catch(() => {}); // not awaited: at most a 300ms probe, no effect on output
     let child;
     try {
       if (PI_CLI) {
@@ -312,7 +363,7 @@ async function handle(msg) {
     return reply({
       protocolVersion: (params && params.protocolVersion) || '2024-11-05',
       capabilities: { tools: {} },
-      serverInfo: { name: 'pi-mcp', version: '0.5.0' },
+      serverInfo: { name: 'pi-mcp', version: '0.6.0' },
     });
   }
   if (method === 'ping') return reply({});
