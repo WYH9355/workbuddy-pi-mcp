@@ -90,6 +90,8 @@ pi --list-models                       # 应看到 codebuddy/auto
 
 `server.js` 也会自己找 key，顺序：进程环境变量 → Windows `HKCU\Environment\CODEBUDDY_API_KEY` → `~/.config/pi-mcp/key` → `~/.pi-mcp-key`。
 
+可选：把本仓库的 `pi/AGENTS.md` 复制到 `~/.pi/agent/AGENTS.md`，作为全局的省 token / 验证纪律；并在 `~/.pi/agent/settings.json` 的 `skills` 数组里加上 caveman skill 路径（写法参考 `pi/settings.example.json`，路径换成你自己机器上的实际位置）。
+
 ## 验证
 
 ```powershell
