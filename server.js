@@ -11,7 +11,7 @@ const os = require('os');
 const path = require('path');
 
 const DEFAULT_PROVIDER = process.env.PI_PROVIDER || 'codebuddy';
-const DEFAULT_MODEL = process.env.PI_MODEL || 'auto';
+const DEFAULT_MODEL = process.env.PI_MODEL || 'deepseek-v4.1-flash';
 
 function firstExisting(paths) {
   for (const p of paths) {
@@ -127,7 +127,7 @@ const TOOL = {
     properties: {
       prompt: { type: 'string', description: 'Task for the Pi agent' },
       cwd: { type: 'string', description: 'Working directory (absolute path). Defaults to the MCP server process cwd.' },
-      model: { type: 'string', description: 'Override model / model pattern (default: env PI_MODEL or "auto")' },
+      model: { type: 'string', description: 'Override model / model pattern (default: env PI_MODEL or "deepseek-v4.1-flash")' },
       session: {
         type: 'string',
         description: '"new" (default, persisted), "continue" (latest session in cwd), "<session-id>" to resume, or "ephemeral" (do not save).',
@@ -363,7 +363,7 @@ async function handle(msg) {
     return reply({
       protocolVersion: (params && params.protocolVersion) || '2024-11-05',
       capabilities: { tools: {} },
-      serverInfo: { name: 'pi-mcp', version: '0.6.0' },
+      serverInfo: { name: 'pi-mcp', version: '0.6.1' },
     });
   }
   if (method === 'ping') return reply({});

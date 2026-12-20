@@ -6,7 +6,7 @@
 MCP client (WorkBuddy / CodeBuddy / ...)
    │  stdio JSON-RPC  (tools/call pi_run)
    ▼
-server.js  ──spawn──▶  pi -p --no-session --provider codebuddy --model auto "<prompt>"
+server.js  ──spawn──▶  pi -p --no-session --provider codebuddy --model deepseek-v4.1-flash "<prompt>"
                               │  (Pi system prompt + 4 built-in tools)
                               ▼
                      CodeBuddy / WorkBuddy 模型网关（CODEBUDDY_API_KEY）
@@ -20,7 +20,7 @@ server.js  ──spawn──▶  pi -p --no-session --provider codebuddy --model
 |---|---|---|
 | `prompt` | ✅ | 交给 Pi 的任务 |
 | `cwd` | | 工作目录（绝对路径），默认 MCP 进程 cwd |
-| `model` | | 覆盖模型 / 模式，如 `auto`、`glm-5`（取决于账号可用模型） |
+| `model` | | 覆盖模型 / 模式，默认 `deepseek-v4.1-flash`，可填 `glm-5` 等（取决于账号可用模型） |
 | `timeoutSec` | | 超时秒数，默认 300，范围 10–1800 |
 | `session` | | 会话控制：`new`（默认，持久化）、`continue`（续该 cwd 最近一条）、`<session-id>`（续指定会话）、`ephemeral`（不落盘） |
 | `brief` | | `true` 时在发给 Pi 的 prompt 末尾追加一行中文约束（结论先行、纯文本、无 Markdown 标题/表格/列表、不超过 120 字），不改写原 prompt 其它内容；默认 `false` |
@@ -89,7 +89,7 @@ WorkBuddy 的配置在 `~/.workbuddy/mcp.json`；CodeBuddy CLI / 其它客户端
 
 ```powershell
 setx CODEBUDDY_API_KEY "ck_你的key"     # 之后重开终端
-pi --list-models                       # 应看到 codebuddy/auto
+pi --list-models                       # 应看到 codebuddy/deepseek-v4.1-flash
 ```
 
 `server.js` 也会自己找 key，顺序：进程环境变量 → Windows `HKCU\Environment\CODEBUDDY_API_KEY` → `~/.config/pi-mcp/key` → `~/.pi-mcp-key`。
@@ -118,7 +118,7 @@ pi --list-models                       # 应看到 codebuddy/auto
 
 ```powershell
 # 1) CLI 直连（应输出 pi-tool-works，说明 tool loop 正常）
-pi -p --no-session --provider codebuddy --model auto "Use your bash tool to run echo pi-tool-works and reply with only its output."
+pi -p --no-session --provider codebuddy --model deepseek-v4.1-flash "Use your bash tool to run echo pi-tool-works and reply with only its output."
 
 # 2) MCP 协议层（stdin 三行 JSON，看到 result.content[0].text 即通）
 $in = @(
@@ -156,7 +156,7 @@ $in | node .\server.js
 |---|---|---|
 | `CODEBUDDY_API_KEY` | — | 账号 API Key（`ck_...`） |
 | `PI_PROVIDER` | `codebuddy` | pi `--provider` |
-| `PI_MODEL` | `auto` | pi `--model` 默认值 |
+| `PI_MODEL` | `deepseek-v4.1-flash` | pi `--model` 默认值 |
 | `PI_CLI` | 自动探测 | Pi CLI 入口 JS 路径 |
 | `PI_WATCH` | `1` | `0` 时 `pi_run` 不自动拉起看板 |
 | `PI_WATCH_OPEN` | `1` | `0` 时拉起的看板带 `--no-open`，不自动开浏览器 |
