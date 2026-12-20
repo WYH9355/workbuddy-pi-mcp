@@ -88,6 +88,14 @@ const TOOL = {
         description: '"new" (default, persisted), "continue" (latest session in cwd), "<session-id>" to resume, or "ephemeral" (do not save).',
       },
       timeoutSec: { type: 'number', description: 'Timeout in seconds. Default 300, max 1800.' },
+      brief: {
+        type: 'boolean',
+        description: 'If true, append a Chinese brevity constraint to the prompt sent to Pi (plain text, conclusion first, <=120 chars). Original prompt text is otherwise unchanged.',
+      },
+      maxChars: {
+        type: 'number',
+        description: 'If > 0, truncate Pi final text to the first maxChars characters and append "\\n…[truncated, original N chars]". The [session id: ...] line is never truncated.',
+      },
     },
     required: ['prompt'],
   },
@@ -122,12 +130,16 @@ function runPi(args) {
     if (session === 'ephemeral') sessionArgs.push('--no-session');
     else if (session === 'continue') sessionArgs.push('--continue');
     else if (session && session !== 'new') sessionArgs.push('--session', session);
+    let prompt = String(args.prompt);
+    if (args.brief === true) {
+      prompt += '\n\n[输出要求：结论先行、纯文本、无 Markdown 标题/表格/列表、不超过 120 字]。';
+    }
     const piArgs = [
       '-p', '--mode', 'json',
       '--provider', process.env.PI_PROVIDER || DEFAULT_PROVIDER,
       '--model', String(args.model || process.env.PI_MODEL || DEFAULT_MODEL),
       ...sessionArgs,
-      String(args.prompt),
+      prompt,
     ];
     const baseEnv = { ...process.env };
     if (API_KEY) baseEnv.CODEBUDDY_API_KEY = API_KEY;
@@ -147,7 +159,15 @@ function runPi(args) {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      const body = sessionId && text ? `${text}\n\n[session id: ${sessionId}]` : text;
+      const maxChars = Math.max(0, Math.floor(Number(args.maxChars) || 0));
+      let shown = text;
+      if (maxChars > 0) {
+        const chars = Array.from(text);
+        if (chars.length > maxChars) {
+          shown = chars.slice(0, maxChars).join('') + `\n…[truncated, original ${chars.length} chars]`;
+        }
+      }
+      const body = sessionId && shown ? `${shown}\n\n[session id: ${sessionId}]` : shown;
       resolve({ text: body, sessionId: sessionId || '', isError });
     };
     const timer = setTimeout(() => {
@@ -176,7 +196,7 @@ async function handle(msg) {
     return reply({
       protocolVersion: (params && params.protocolVersion) || '2024-11-05',
       capabilities: { tools: {} },
-      serverInfo: { name: 'pi-mcp', version: '0.3.0' },
+      serverInfo: { name: 'pi-mcp', version: '0.4.0' },
     });
   }
   if (method === 'ping') return reply({});

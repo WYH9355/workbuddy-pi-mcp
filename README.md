@@ -23,6 +23,8 @@ server.js  ──spawn──▶  pi -p --no-session --provider codebuddy --model
 | `model` | | 覆盖模型 / 模式，如 `auto`、`glm-5`（取决于账号可用模型） |
 | `timeoutSec` | | 超时秒数，默认 300，范围 10–1800 |
 | `session` | | 会话控制：`new`（默认，持久化）、`continue`（续该 cwd 最近一条）、`<session-id>`（续指定会话）、`ephemeral`（不落盘） |
+| `brief` | | `true` 时在发给 Pi 的 prompt 末尾追加一行中文约束（结论先行、纯文本、无 Markdown 标题/表格/列表、不超过 120 字），不改写原 prompt 其它内容；默认 `false` |
+| `maxChars` | | `>0` 时截断 Pi 最终文本到前 `maxChars` 个字符并附 `…[truncated, original N chars]`；`[session id: ...]` 行不截断；默认 `0` 不限 |
 
 返回值：`content[0].text` 为 Pi 的最终文本 + 末尾 `[session id: ...]`（退出码非 0 时 `isError: true`，文本里带 `EXIT n` 和 stderr）；同时 `structuredContent.sessionId` 给出会话 ID。
 
