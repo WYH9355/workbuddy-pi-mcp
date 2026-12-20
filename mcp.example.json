@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "pi-agent": {
+      "command": "C:/Program Files/nodejs/node.exe",
+      "args": ["C:/Users/you/tools/workbuddy-pi-mcp/server.js"]
+    }
+  }
+}
