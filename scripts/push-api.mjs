@@ -123,7 +123,14 @@ function parseCommit(sha) {
   function ident(s) {
     const m = /^(.*) <(.*)> (\d+ [+-]\d{4})$/.exec(s);
     if (!m) throw new Error(`cannot parse ident: ${s}`);
-    return { name: m[1], email: m[2], date: m[3] };
+    // API expects ISO-8601 date-time; preserve original timezone offset so remote commit bytes/sha match local.
+    const sec = Number(m[3].split(' ')[0]);
+    const tz = m[3].split(' ')[1];
+    const sign = tz[0] === '-' ? -1 : 1;
+    const offMin = sign * (Number(tz.slice(1, 3)) * 60 + Number(tz.slice(3, 5)));
+    const local = new Date(sec * 1000 + offMin * 60000).toISOString().slice(0, 19);
+    const date = `${local}${sign < 0 ? '-' : '+'}${tz.slice(1, 3)}:${tz.slice(3, 5)}`;
+    return { name: m[1], email: m[2], date };
   }
   return {
     sha,
